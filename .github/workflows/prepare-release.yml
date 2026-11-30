@@ -62,6 +62,11 @@ jobs:
           OLD_VERSION: ${{ steps.old-version.outputs.version }}
           BUMP: ${{ inputs.bump }}
 
+      - name: Update version
+        run: sed --in-place --regexp-extended "s~(public const VERSION = )'[^']*';~\1'${NEW_VERSION}';~" src/AppLink.php
+        env:
+          NEW_VERSION: ${{ steps.new-version.outputs.version }}
+
       - name: Update changelog
         run: |
           DATE_TODAY="$(date --utc --iso-8601)"
