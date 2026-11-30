@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+defaults:
+  run:
+    # Setting an explicit bash shell ensures GitHub Actions enables pipefail mode too, rather
+    # than only error on exit. This is important for UX since this workflow uses pipes. See:
+    # https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsshell
+    shell: bash
+
+jobs:
+  release:
+    name: Release
+    # Prevent accidentally performing a release from a branch other than `main`.
+    if: github.ref == 'refs/heads/main'
+    runs-on: pub-hk-ubuntu-24.04-ip
+    steps:
+      - name: Get token for GH application (Linguist)
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: generate-token
+        with:
+          app-id: ${{ vars.LINGUIST_GH_APP_ID }}
+          private-key: ${{ secrets.LINGUIST_GH_PRIVATE_KEY }}
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.generate-token.outputs.token }}
+
+      - name: Record new version
+        id: new-version
+        # Packagist versions packages by git tag alone, so the latest CHANGELOG entry is the source of truth.
+        run: echo "version=$(grep --max-count=1 --only-matching --perl-regexp '^## \[\K[0-9]+\.[0-9]+\.[0-9]+(?=\])' CHANGELOG.md)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check GitHub release does not already exist
+        run: |
+          if gh release view "v${VERSION}" --json url --jq '.url'; then
+            echo "Aborting since a GitHub release already exists for ${VERSION}!" >&2
+            echo "If you are sure you want to recreate the release, delete the existing one first." >&2
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          VERSION: ${{ steps.new-version.outputs.version }}
+
+      - name: Extract changelog entry
+        id: changelog-entry
+        # See https://docs.github.com/en/actions/using-workflows/workflow-commands-for-github-actions#multiline-strings
+        run: |
+          CONTENT="$(awk -v heading="## [${VERSION}]" 'index($0, heading) == 1 {flag=1; next} /^## |^\[unreleased\]:/{flag=0} flag' CHANGELOG.md)"
+          if [[ -z "${CONTENT//[[:space:]]/}" ]]; then
+            echo "Aborting since CHANGELOG.md has no entry for ${VERSION}!" >&2
+            exit 1
+          fi
+          {
+            echo 'content<<CHANGELOG_END'
+            echo "${CONTENT}"
+            echo CHANGELOG_END
+          } >> "${GITHUB_OUTPUT}"
+        env:
+          VERSION: ${{ steps.new-version.outputs.version }}
+
+      # Packagist picks up the new tag through its GitHub webhook.
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          token: ${{ steps.generate-token.outputs.token }}
+          tag_name: v${{ steps.new-version.outputs.version }}
+          body: ${{ steps.changelog-entry.outputs.content }}
