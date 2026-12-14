@@ -28,7 +28,7 @@ use Heroku\AppLink\Internal\InvocationContextParser;
  */
 final class AppLink
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '2.0.0';
     public const USER_AGENT = 'heroku-applink-php/' . self::VERSION;
 
     private function __construct() {}
